@@ -59,6 +59,7 @@ def genera_excel_teleriscaldamento(df_spese_tele, list_condomini):
         riga = {
             "ID Spesa": row["id"],
             "Data Reg.": row["data_spesa"],
+            "Data Scadenza": row.get("data_scadenza", ""),
             "N° Fattura": row["num_fattura"],
             "Descrizione": row["descrizione"],
             "Rif. Pagamento Fattura": row.get("note_pagamento", ""),
@@ -102,6 +103,7 @@ def init_db():
                     descrizione TEXT,
                     num_fattura TEXT,
                     data_spesa TEXT,
+                    data_scadenza TEXT DEFAULT '',
                     periodo_dal TEXT,
                     periodo_al TEXT,
                     importo_totale REAL,
@@ -141,6 +143,8 @@ def init_db():
         )
     if "esclusi_json" not in columns:
         c.execute("ALTER TABLE spese ADD COLUMN esclusi_json TEXT DEFAULT '[]'")
+    if "data_scadenza" not in columns:
+        c.execute("ALTER TABLE spese ADD COLUMN data_scadenza TEXT DEFAULT ''")
 
     c.execute("SELECT COUNT(*) FROM condomini")
     if c.fetchone()[0] == 0:
@@ -220,6 +224,21 @@ with tab1:
             format="DD/MM/YYYY",
             key=f"data_spesa_{reset_id}",
         )
+        usa_scadenza = st.checkbox(
+            "Inserisci Data di Scadenza Fattura?",
+            value=False,
+            key=f"usa_scad_{reset_id}",
+        )
+        if usa_scadenza:
+            data_scadenza_input = st.date_input(
+                "Data Scadenza Fattura",
+                datetime.now(),
+                format="DD/MM/YYYY",
+                key=f"data_scad_{reset_id}",
+            )
+            data_scadenza_str = data_scadenza_input.strftime("%d/%m/%Y")
+        else:
+            data_scadenza_str = ""
 
     with col2:
         descrizione_spesa = st.text_input(
@@ -350,13 +369,14 @@ with tab1:
                 conn = sqlite3.connect(DB_FILE)
                 c = conn.cursor()
                 c.execute(
-                    """INSERT INTO spese (tipo, descrizione, num_fattura, data_spesa, periodo_dal, periodo_al, importo_totale, commissione, dettagli_json, reportata, note_pagamento, num_condomini_divisore, esclusi_json)
-                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)""",
+                    """INSERT INTO spese (tipo, descrizione, num_fattura, data_spesa, data_scadenza, periodo_dal, periodo_al, importo_totale, commissione, dettagli_json, reportata, note_pagamento, num_condomini_divisore, esclusi_json)
+                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)""",
                     (
                         tipo_spesa,
                         descrizione_spesa if descrizione_spesa else tipo_spesa,
                         num_fattura,
                         data_spesa.strftime("%d/%m/%Y"),
+                        data_scadenza_str,
                         periodo_dal.strftime("%d/%m/%Y"),
                         periodo_al.strftime("%d/%m/%Y"),
                         importo_totale_finale,
@@ -379,7 +399,7 @@ with tab2:
 
     conn = sqlite3.connect(DB_FILE)
     df_spese = pd.read_sql_query(
-        "SELECT id, tipo, descrizione, num_fattura, data_spesa, periodo_dal, periodo_al, importo_totale, commissione, dettagli_json, reportata, note_pagamento, num_condomini_divisore, esclusi_json FROM spese ORDER BY id DESC",
+        "SELECT id, tipo, descrizione, num_fattura, data_spesa, data_scadenza, periodo_dal, periodo_al, importo_totale, commissione, dettagli_json, reportata, note_pagamento, num_condomini_divisore, esclusi_json FROM spese ORDER BY id DESC",
         conn,
     )
     conn.close()
@@ -387,6 +407,9 @@ with tab2:
     if not df_spese.empty:
         df_display = df_spese.copy()
         df_display["Data Reg."] = df_display["data_spesa"].apply(formatta_data_ita)
+        df_display["Scadenza"] = df_display["data_scadenza"].apply(
+            lambda x: formatta_data_ita(x) if x else "-"
+        )
         df_display["Stato Report"] = df_display["reportata"].apply(
             lambda x: "✅ Già Inserita" if x == 1 else "⏳ Da Reportare"
         )
@@ -402,6 +425,7 @@ with tab2:
                 [
                     "id",
                     "Data Reg.",
+                    "Scadenza",
                     "tipo",
                     "descrizione",
                     "num_fattura",
@@ -498,6 +522,27 @@ with tab2:
                     format="DD/MM/YYYY",
                     key=f"mod_data_{id_spesa_sel}",
                 )
+                scad_esistente = str(spesa_dati.get("data_scadenza", "") or "").strip()
+                mod_usa_scadenza = st.checkbox(
+                    "Imposta Data Scadenza Fattura?",
+                    value=bool(scad_esistente),
+                    key=f"mod_usa_scad_{id_spesa_sel}",
+                )
+                if mod_usa_scadenza:
+                    mod_data_scadenza = st.date_input(
+                        "Data Scadenza Fattura",
+                        value=(
+                            parse_data_ita(scad_esistente)
+                            if scad_esistente
+                            else datetime.now().date()
+                        ),
+                        format="DD/MM/YYYY",
+                        key=f"mod_data_scad_{id_spesa_sel}",
+                    )
+                    mod_data_scadenza_str = mod_data_scadenza.strftime("%d/%m/%Y")
+                else:
+                    mod_data_scadenza_str = ""
+
                 mod_note_pagamento = st.text_input(
                     "Riferimento Pagamento Fattura (CRO/TRN/PagoPA)",
                     value=str(spesa_dati.get("note_pagamento", "") or ""),
@@ -606,7 +651,7 @@ with tab2:
                         c = conn.cursor()
                         c.execute(
                             """UPDATE spese 
-                                     SET tipo = ?, descrizione = ?, num_fattura = ?, data_spesa = ?, 
+                                     SET tipo = ?, descrizione = ?, num_fattura = ?, data_spesa = ?, data_scadenza = ?, 
                                          periodo_dal = ?, periodo_al = ?, importo_totale = ?, commissione = ?, dettagli_json = ?, note_pagamento = ?, num_condomini_divisore = ?, esclusi_json = ?
                                      WHERE id = ?""",
                             (
@@ -614,6 +659,7 @@ with tab2:
                                 mod_descrizione,
                                 mod_num_fattura,
                                 mod_data_spesa.strftime("%d/%m/%Y"),
+                                mod_data_scadenza_str,
                                 mod_periodo_dal.strftime("%d/%m/%Y"),
                                 mod_periodo_al.strftime("%d/%m/%Y"),
                                 mod_totale,
@@ -673,6 +719,9 @@ with tab3:
         df_filtrato["Includi"] = df_filtrato["reportata"] == 0
 
         df_filtrato["Data Reg."] = df_filtrato["data_spesa"].apply(formatta_data_ita)
+        df_filtrato["Scadenza"] = df_filtrato["data_scadenza"].apply(
+            lambda x: formatta_data_ita(x) if x else "-"
+        )
         df_filtrato["Stato"] = df_filtrato["reportata"].apply(
             lambda x: "⚠️ GIÀ REPORTATA" if x == 1 else "🟢 NUOVA"
         )
@@ -686,6 +735,7 @@ with tab3:
                     "Includi",
                     "id",
                     "Data Reg.",
+                    "Scadenza",
                     "tipo",
                     "descrizione",
                     "num_fattura",
@@ -704,6 +754,7 @@ with tab3:
             disabled=[
                 "id",
                 "Data Reg.",
+                "Scadenza",
                 "tipo",
                 "descrizione",
                 "num_fattura",
@@ -767,6 +818,7 @@ with tab3:
                 n_fatt = row.get("num_fattura", "")
                 p_dal = row.get("periodo_dal", "")
                 p_al = row.get("periodo_al", "")
+                d_scad = str(row.get("data_scadenza", "") or "").strip()
                 divisore_spesa = int(row.get("num_condomini_divisore", 6) or 6)
 
                 esclusi_spesa = []
@@ -778,8 +830,11 @@ with tab3:
 
                 str_periodo = f" (Dal {p_dal} al {p_al})" if p_dal and p_al else ""
                 str_fattura = f" - Fattura N° {n_fatt}" if n_fatt else ""
+                str_scad_fatt = f" - Scad. {d_scad}" if d_scad else ""
 
-                note_desc = f"{row['descrizione']}{str_fattura}{str_periodo}"
+                note_desc = (
+                    f"{row['descrizione']}{str_fattura}{str_periodo}{str_scad_fatt}"
+                )
                 if comm > 0:
                     note_desc += f" [incl. comm. EUR {comm:.2f}]"
 
@@ -793,9 +848,7 @@ with tab3:
                     perc = float(dett_perc.get(condomino_sel, 0.0))
 
                     q = (perc / 100.0) * imp
-                    q_arrotondato = round(
-                        q, 2
-                    )  # <--- MODIFICA: Arrotondiamo subito a 2 decimali
+                    q_arrotondato = round(q, 2)
 
                     dettagli_pdf.append(
                         (
@@ -804,9 +857,7 @@ with tab3:
                             q_arrotondato,
                         )
                     )
-                    totale_condomino += (
-                        q_arrotondato  # <--- MODIFICA: Sommiamo l'importo arrotondato
-                    )
+                    totale_condomino += q_arrotondato
                 else:
                     if condomino_sel in esclusi_spesa:
                         dettagli_pdf.append(
@@ -818,9 +869,7 @@ with tab3:
                         )
                     else:
                         q = imp / divisore_spesa if divisore_spesa > 0 else 0
-                        q_arrotondato = round(
-                            q, 2
-                        )  # <--- MODIFICA: Arrotondiamo subito a 2 decimali
+                        q_arrotondato = round(q, 2)
 
                         dettagli_pdf.append(
                             (
@@ -829,7 +878,7 @@ with tab3:
                                 q_arrotondato,
                             )
                         )
-                        totale_condomino += q_arrotondato  # <--- MODIFICA: Sommiamo l'importo arrotondato
+                        totale_condomino += q_arrotondato
 
             st.markdown("---")
             st.markdown(
@@ -1034,7 +1083,10 @@ with tab4:
                 else "⏳ IN INCASSO"
             )
             n_fatt_str = f" Fatt. {sp['num_fattura']}" if sp["num_fattura"] else ""
-            label = f"ID {sp['id']} - {sp['descrizione']}{n_fatt_str} (€ {sp['importo_totale']:.2f}) [{sp['data_spesa']}] - {stato_icona}"
+            scad_sp_str = (
+                f" Scad. {sp['data_scadenza']}" if sp.get("data_scadenza") else ""
+            )
+            label = f"ID {sp['id']} - {sp['descrizione']}{n_fatt_str} (€ {sp['importo_totale']:.2f}) [{sp['data_spesa']}]{scad_sp_str} - {stato_icona}"
             opzioni_spese_dict[label] = sp["id"]
 
         st.subheader("1. Seleziona la Spesa da Incassare")
@@ -1051,6 +1103,11 @@ with tab4:
         imp_spesa = float(spesa_obj["importo_totale"])
         tipo_sp = spesa_obj["tipo"]
         divisore_sp = int(spesa_obj.get("num_condomini_divisore", 6) or 6)
+        scad_obj_str = (
+            f" | Scadenza: **{spesa_obj['data_scadenza']}**"
+            if spesa_obj.get("data_scadenza")
+            else ""
+        )
 
         esclusi_sp = []
         try:
@@ -1073,7 +1130,7 @@ with tab4:
         ]
 
         st.markdown(
-            f"#### 📄 Incassi per: **{spesa_obj['descrizione']}** (Importo Totale: **€ {imp_spesa:.2f}**)"
+            f"#### 📄 Incassi per: **{spesa_obj['descrizione']}** (Importo Totale: **€ {imp_spesa:.2f}**{scad_obj_str})"
         )
         st.markdown("---")
 
@@ -1268,6 +1325,7 @@ with tab4:
                     {
                         "ID Spesa": s_id,
                         "Data Emissione": sp["data_spesa"],
+                        "Scadenza": sp.get("data_scadenza", "") or "-",
                         "Descrizione Spesa": sp["descrizione"],
                         "N° Fattura": sp["num_fattura"],
                         "Quota Dovuta (€)": quota_effettiva,
